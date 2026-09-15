@@ -32,9 +32,16 @@ class RAGSystem:
         tools = ToolFactory(collection).create_tools()
         self.agent_graph = create_agent_graph(llm, tools)
 
-    def get_config(self):
-        cfg = {"configurable": {"thread_id": self.thread_id}, "recursion_limit": self.recursion_limit}
-        handler = self.observability.get_handler()
+    def get_config(self, trace_name: str = "rag-chat"):
+        cfg = {
+            "configurable": {"thread_id": self.thread_id},
+            "recursion_limit": self.recursion_limit,
+        }
+        handler = self.observability.get_handler(
+            session_id=self.thread_id,
+            trace_name=trace_name,
+            tags=["langgraph"],
+        )
         if handler:
             cfg["callbacks"] = [handler]
         return cfg

@@ -8,6 +8,18 @@ class ToolFactory:
     def __init__(self, collection):
         self.collection = collection
         self.parent_store_manager = ParentStoreManager()
+        self.reranker_enabled = getattr(config, "RERANKER_ENABLED", False)
+        if self.reranker_enabled:
+            try:
+                import torch
+                from sentence_transformers import CrossEncoder
+                device = "cuda" if torch.cuda.is_available() else "cpu"
+                print(f"[Reranker] Loading model '{config.RERANKER_MODEL}' on device '{device}'...")
+                self.reranker = CrossEncoder(config.RERANKER_MODEL, device=device)
+                print("[Reranker] Model loaded successfully.")
+            except Exception as e:
+                print(f"[Reranker] Failed to load reranker model: {e}. Falling back to standard vector search retrieval.")
+                self.reranker_enabled = False
     
     def _search_child_chunks(self, query: str, limit: int = config.DEFAULT_RETRIEVAL_K) -> str:
         """Search document excerpts for evidence related to the user question.
@@ -23,15 +35,31 @@ class ToolFactory:
         """
         log_tool_start("search_child_chunks", {"query": query, "limit": limit})
         try:
+            k_to_retrieve = max(limit, getattr(config, "RERANKER_TOP_K", 20)) if self.reranker_enabled else limit
             results = self.collection.similarity_search(
                 query,
-                k=limit,
+                k=k_to_retrieve,
                 score_threshold=config.RETRIEVAL_SCORE_THRESHOLD,
             )
             if not results:
                 output = "NO_RELEVANT_CHUNKS"
                 log_tool_end("search_child_chunks", output)
                 return output
+
+            if self.reranker_enabled:
+                print(f"[Reranker] Scoring {len(results)} chunks for query: '{query}'...")
+                pairs = [[query, doc.page_content] for doc in results]
+                scores = self.reranker.predict(pairs)
+                
+                # Pair results with scores, filter by score threshold, sort by score descending
+                scored_results = list(zip(results, scores))
+                threshold = getattr(config, "RERANKER_SCORE_THRESHOLD", 0.0)
+                scored_results = [(doc, score) for doc, score in scored_results if score >= threshold]
+                scored_results.sort(key=lambda x: x[1], reverse=True)
+                
+                # Keep top limit
+                results = [doc for doc, score in scored_results[:limit]]
+                print(f"[Reranker] Selected top {len(results)} chunks after reranking.")
 
             output = config.CHILD_CHUNK_SEPARATOR.join([
                 f"Parent ID: {doc.metadata.get('parent_id', '')}\n"

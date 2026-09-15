@@ -153,9 +153,11 @@ class ChatInterface:
 
             final_state = self.rag_system.agent_graph.get_state(config)
             log_chat_end(getattr(final_state, "values", final_state))
+            self.rag_system.observability.flush()
 
         except Exception as e:
             log_error("chat", e)
+            self.rag_system.observability.flush()
             yield f"❌ Error: {str(e)}"
 
     def clear_session(self):
